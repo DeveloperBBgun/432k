@@ -13,6 +13,7 @@ public abstract class Module {
     public final List<Slider> sliders = new ArrayList<>();
     public boolean enabled;
     public int key = -1;
+    public boolean real = true;
     protected static final MinecraftClient mc = MinecraftClient.getInstance();
 
     Module(String n, String c, String d) { name = n; category = c; description = d; }
