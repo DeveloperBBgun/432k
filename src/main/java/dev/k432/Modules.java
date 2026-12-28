@@ -33,12 +33,12 @@ public final class Modules {
     public static final class PlayerEsp extends Module {
         public final Slider range = slider("Range", 8, 256, 128), red = slider("Red", 0, 255, 168),
                 green = slider("Green", 0, 255, 140), blue = slider("Blue", 0, 255, 255);
-        PlayerEsp() { super("Player ESP", "ESP", "Outlines other players through walls"); }
+        PlayerEsp() { super("Player ESP", "Visual", "Outlines other players through walls"); }
         public int color() { return red.value << 16 | green.value << 8 | blue.value; }
     }
     public static final class Hud extends Module {
         final Slider x = slider("X", 0, 1000, 4), y = slider("Y", 0, 600, 4);
-        Hud() { super("HUD", "Visuals", "FPS, coordinates and active modules"); }
+        Hud() { super("HUD", "Visual", "FPS, coordinates and active modules"); }
     }
 
     public static final PlayerEsp ESP = new PlayerEsp();
