@@ -1,323 +1,329 @@
 package dev.k432;
 
+import static org.lwjgl.nanovg.NanoVG.*;
+import static org.lwjgl.nanovg.NanoVGGL3.*;
+import static org.lwjgl.opengl.GL33C.*;
+
+import java.nio.ByteBuffer;
 import java.util.*;
+import java.util.function.*;
 import net.minecraft.client.gui.*;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.input.*;
 import net.minecraft.client.util.InputUtil;
-import net.minecraft.text.*;
-import net.minecraft.util.Identifier;
+import net.minecraft.text.Text;
+import org.lwjgl.nanovg.*;
+import org.lwjgl.system.MemoryUtil;
 
-/** Laid out on a 1100 x 704 canvas, then scaled to fit the window. */
 public class ClickGui extends Screen {
-        private static final String[] CATS = {"Combat", "Mace", "Misc", "Movement", "Spear", "Visual"};
-    // Each icon is a set of polylines on a 24 x 24 grid: x,y pairs, ';' starts a new line.
-    private static final String[] ICONS = {
-        "4,20,20,4;14,4,20,4,20,10;4,4,20,20", "13,3,21,11,17,15,9,7,13,3;12,11,3,20",
-        "4,20,13,11,11,6,15,3,15,8,20,8,18,13,13,11", "13,4,14,4;7,21,11,15,9,10,13,8,16,12,19,12;13,15,16,21",
-        "4,20,18,6;15,4,21,3,20,9,15,4", "2,12,6,7,12,5,18,7,22,12,18,17,12,19,6,17,2,12;10,12,12,10,14,12,12,14,10,12"};
-    private String category = "Combat", search = "";
-    private Module open;
-    private Module.Slider dragging;
-    private boolean list, hexing;
-    private Module binding;
-    private int mode, status;
-    private String hex = "";
-    private static final String[] MODES = {"All", "Crystal", "Mace", "Cart", "Spear"}, STATUS = {"All", "Enabled", "Disabled"},
-            PAGES = {"Settings", "Theme", "Configs", "Socials", "Keybinds"};
-    private record Row(String label, String button, Runnable action) {}
-    private float scale = 1, ox, oy;
-    private int scroll;
-    private final Map<Module, Float> anim = new HashMap<>();
+    private record Pal(int bg, int side, int card, int hover, int line, int text, int dim) {}
+    private static final Pal[] THEMES = {
+        new Pal(0xFF000000, 0xFF000000, 0xFF0A0A0A, 0xFF121212, 0xFF1C1C1C, 0xFFF5F5F5, 0xFF7A7A7A),
+        new Pal(0xFF111214, 0xFF16171A, 0xFF1A1C1F, 0xFF222428, 0xFF2A2C31, 0xFFEDEEF0, 0xFF868A93),
+        new Pal(0x8C101216, 0x28FFFFFF, 0x16FFFFFF, 0x28FFFFFF, 0x30FFFFFF, 0xFFFFFFFF, 0xFFB8BDC7),
+        new Pal(0xFFF7F7F8, 0xFFEFEFF1, 0xFFFFFFFF, 0xFFF3F4F6, 0xFFE3E4E8, 0xFF111113, 0xFF74767E)};
+    private static final String[] NAMES = {"True Black", "Graphite", "Glass", "Light"},
+            TABS = {"Combat", "Mace", "Misc", "Movement", "Spear", "Visual", "Appearance", "Configs"};
+    private record Hit(float x, float y, float w, float h, IntConsumer click, DoubleConsumer drag) {}
 
-    private static float fade = 1;
-    private float shownAt, scrollNow, pill = -1, slideIn;
+    private static long vg;
+    private static ByteBuffer font;
+    private static NVGColor color;
+    private static NVGPaint paint;
+
+    private final List<Hit> hits = new ArrayList<>();
+    private final Map<Object, Float> anims = new HashMap<>();
+    private String tab = "Combat", search = "";
+    private Module open, shownInspector, binding;
+    private DoubleConsumer dragging;
     private boolean closing;
-    private Module lastOpen;
-    private final Map<Module, Float> lift = new HashMap<>();
-
-    private static int col(int argb) { return (Math.round((argb >>> 24) * fade) << 24) | (argb & 0xFFFFFF); }
-    private static float ease(float from, float to, float speed) { return from + (to - from) * Math.min(1, speed); }
-    private static void shadow(DrawContext c, int x, int y, int w, int h, int r) {
-        for (int i = 5; i > 0; i--) round(c, x - i, y - i + 3, w + i * 2, h + i * 2, r + i, 0x05202838);
-    }
-
-    @Override public void renderBackground(DrawContext c, int mouseX, int mouseY, float delta) {
-        applyBlur(c);
-        c.fill(0, 0, width, height, (Math.round(70 * shownAt) << 24) | 0xFFFFFF);
-    }
-    @Override public void close() { closing = true; }
+    private float scale = 1, ox, oy, mx, my, scroll, maxScroll, dt;
+    private int mouseX, mouseY;
+    private long last = System.nanoTime();
+    private Pal p = THEMES[0];
 
     ClickGui() { super(Text.literal("432k")); }
     @Override public boolean shouldPause() { return false; }
+    @Override public void close() { closing = true; }
+    @Override public void render(DrawContext c, int x, int y, float delta) { mouseX = x; mouseY = y; }
+    @Override public void renderBackground(DrawContext c, int x, int y, float delta) {
+        if (Client.theme == 2) applyBlur(c);
+        c.fill(0, 0, width, height, 0x50000000);
+    }
 
+    // ---- drawing helpers ----
+    private float anim(Object key, float target) {
+        float v = anims.getOrDefault(key, key.equals("open") || key.equals("side") ? 0 : target);
+        v += (target - v) * (1 - (float) Math.exp(-dt * (6 + Client.anim * .14f)));
+        anims.put(key, v);
+        return v;
+    }
+    private static NVGColor rgba(int c) { return nvgRGBA((byte) (c >> 16), (byte) (c >> 8), (byte) c, (byte) (c >>> 24), color); }
+    private void box(float x, float y, float w, float h, float r, int fill) {
+        nvgBeginPath(vg); nvgRoundedRect(vg, x, y, w, h, r); nvgFillColor(vg, rgba(fill)); nvgFill(vg);
+    }
+    private void outline(float x, float y, float w, float h, float r, int line) {
+        nvgBeginPath(vg); nvgRoundedRect(vg, x + .5f, y + .5f, w - 1, h - 1, r);
+        nvgStrokeWidth(vg, 1); nvgStrokeColor(vg, rgba(line)); nvgStroke(vg);
+    }
+    private void text(String s, float x, float y, float size, int c) {
+        nvgFontFace(vg, "ui"); nvgFontSize(vg, size); nvgTextAlign(vg, NVG_ALIGN_LEFT | NVG_ALIGN_MIDDLE);
+        nvgFillColor(vg, rgba(c)); nvgText(vg, x, y, s);
+    }
+    private boolean over(float x, float y, float w, float h) { return mx >= x && mx < x + w && my >= y && my < y + h; }
+    private void hit(float x, float y, float w, float h, IntConsumer click) { hits.add(new Hit(x, y, w, h, click, null)); }
     private int accent() { return 0xFF000000 | Client.accent; }
-    private static Text styled(String s, String font) {
-        return Text.literal(s).setStyle(Style.EMPTY.withFont(new StyleSpriteSource.Font(Identifier.of("k432", font))));
+
+    private void button(String label, float x, float y, float w, boolean on, Runnable action) {
+        box(x, y, w, 32, 8, on ? accent() : over(x, y, w, 32) ? p.hover : p.card);
+        if (!on) outline(x, y, w, 32, 8, p.line);
+        text(label, x + 12, y + 16, 13, on ? 0xFFFFFFFF : p.text);
+        hit(x, y, w, 32, b -> { action.run(); Client.save(); });
     }
-    private int text(DrawContext c, String s, String font, int x, int y, int color) {
-        Text t = styled(s, font);
-        int drop = switch (font) { case "title", "accent" -> 11; case "head" -> 4; case "ui" -> 3; default -> 2; };
-        c.drawText(textRenderer, t, x, y + drop, col(color | 0), false);
-        return textRenderer.getWidth(t);
+    private void toggle(Object key, boolean on, float x, float y) {
+        float t = anim(key, on ? 1 : 0), stretch = t * (1 - t) * 14;
+        box(x, y, 36, 20, 10, p.line);
+        nvgGlobalAlpha(vg, anim("open", closing ? 0 : 1) * Math.max(0, Math.min(1, t)));
+        box(x, y, 36, 20, 10, accent());
+        nvgGlobalAlpha(vg, anim("open", closing ? 0 : 1));
+        box(x + 3 + t * (16 - stretch), y + 3, 14 + stretch, 14, 7, 0xFFFFFFFF);
     }
-    private List<Module> shown() {
-        return Modules.ALL.stream().filter(m -> (search.isEmpty() ? m.category.equals(category) : m.name.toLowerCase().contains(search.toLowerCase()))
-                && (mode == 0 || m.name.matches(mode == 1 ? ".*(Crystal|Anchor|Totem).*" : ".*" + MODES[mode] + ".*"))
-                && (status == 0 || m.enabled == (status == 1))).toList();
-    }
-    private boolean modules() { return !Arrays.asList(PAGES).contains(category); }
-    private int cols() { return list ? 1 : 3; }
-    private int rowH() { return list ? 75 : 131; }
-    private String keyName(Module m) {
-        return binding == m ? "Press a key" : m.key < 0 ? "Set key" : InputUtil.Type.KEYSYM.createFromCode(m.key).getLocalizedText().getString();
-    }
-    private static int next(int v, int min, int max, int step) { return v + step > max ? min : v + step; }
-    private Row done(String label, String button, Runnable r) { return new Row(label, button, () -> { r.run(); Client.save(); }); }
-    private List<Row> rows() {
-        var out = new ArrayList<Row>();
-        switch (category) {
-            case "Settings" -> {
-                out.add(done("GUI scale", Client.guiScale + "%", () -> Client.guiScale = next(Client.guiScale, 60, 100, 10)));
-                out.add(done("Animation speed", Client.anim + "%", () -> Client.anim = next(Client.anim, 25, 100, 25)));
-                out.add(done("Notifications", Client.notify ? "On" : "Off", () -> Client.notify = !Client.notify));
-                out.add(done("Restore modules on startup", Client.restore ? "On" : "Off", () -> Client.restore = !Client.restore));
-            }
-            case "Theme" -> {
-                int[] colors = {0x8E939C, 0x3C3F46, 0xB9C0CA};
-                String[] names = {"Silver", "Graphite", "Pearl"};
-                for (int i = 0; i < 3; i++) { int col = colors[i]; out.add(done(names[i] + " theme", "Use", () -> Client.accent = col)); }
-                out.add(new Row("Custom colour (type 6 hex digits, then Enter)", hexing ? "#" + hex + "_" : "Type", () -> { hexing = true; hex = ""; }));
-                out.add(done("Background opacity", Client.opacity + "%", () -> Client.opacity = next(Client.opacity, 40, 100, 10)));
-            }
-            case "Configs" -> {
-                for (int i = 1; i <= 3; i++) {
-                    int n = i;
-                    out.add(new Row("Slot " + i, "Save", () -> Client.saveSlot(n)));
-                    if (Client.hasSlot(n)) {
-                        out.add(new Row("Slot " + i, "Load", () -> Client.loadSlot(n)));
-                        out.add(new Row("Slot " + i, "Delete", () -> Client.deleteSlot(n)));
-                    }
-                }
-                out.add(new Row("Export to clipboard", "Copy", () -> client.keyboard.setClipboard(Client.snapshot().toString())));
-                out.add(new Row("Import from clipboard", "Paste", () -> Client.importText(client.keyboard.getClipboard())));
-            }
-            case "Socials" -> { out.add(new Row("Discord", "Coming soon", () -> {})); out.add(new Row("Website", "Coming soon", () -> {})); }
-            default -> { for (Module m : Modules.ALL) out.add(new Row(m.name, keyName(m), () -> binding = m)); }
-        }
-        return out;
+    private void slider(String label, int value, int min, int max, float x, float y, float w, IntConsumer set) {
+        text(label, x, y, 13, p.text);
+        text("" + value, x + w - 26, y, 13, p.dim);
+        float t = anim("s" + label, (value - min) / (float) (max - min));
+        box(x, y + 18, w, 4, 2, p.line);
+        box(x, y + 18, w * t, 4, 2, accent());
+        box(x + w * t - 7, y + 13, 14, 14, 7, 0xFFFFFFFF);
+        DoubleConsumer drag = at -> set.accept((int) Math.round(min + Math.max(0, Math.min(1, (at - x) / w)) * (max - min)));
+        hits.add(new Hit(x - 7, y + 10, w + 14, 20, null, drag));
     }
 
-    private static void round(DrawContext c, int x, int y, int w, int h, int r, int color) {
-        c.fill(x, y + r, x + w, y + h - r, col(color));
-        for (int i = 0; i < r; i++) {
-            int in = r - (int) Math.round(Math.sqrt(r * r - (r - i - .5) * (r - i - .5)));
-            c.fill(x + in, y + i, x + w - in, y + i + 1, col(color));
-            c.fill(x + in, y + h - i - 1, x + w - in, y + h - i, col(color));
+    // ---- layout on a 920 x 580 canvas ----
+    private void layout() {
+        p = THEMES[Client.theme];
+        int bg = Client.theme == 2 ? (Client.opacity * 180 / 100) << 24 | 0x101216 : p.bg;
+        nvgBeginPath(vg);
+        nvgRect(vg, -40, -30, 1000, 660);
+        nvgRoundedRect(vg, 0, 0, 920, 580, 18);
+        nvgPathWinding(vg, NVG_HOLE);
+        NVGColor inner = NVGColor.calloc(), outer = NVGColor.calloc();
+        nvgRGBA((byte) 0, (byte) 0, (byte) 0, (byte) 120, inner);
+        nvgRGBA((byte) 0, (byte) 0, (byte) 0, (byte) 0, outer);
+        nvgFillPaint(vg, nvgBoxGradient(vg, 0, 8, 920, 580, 22, 36, inner, outer, paint));
+        nvgFill(vg);
+        inner.free(); outer.free();
+        box(0, 0, 920, 580, 18, bg);
+        box(10, 10, 180, 560, 12, p.side);
+        outline(0, 0, 920, 580, 18, p.line);
+
+        text("432K", 28, 40, 24, p.text);
+        text("BETA RELEASE", 28, 61, 9, p.dim);
+        int index = Arrays.asList(TABS).indexOf(tab);
+        float pill = anim("side", 90 + index * 40 + (index > 5 ? 36 : 0));
+        box(20, pill, 160, 34, 8, p.hover);
+        box(20, pill + 9, 3, 16, 1.5f, accent());
+        for (int i = 0; i < TABS.length; i++) {
+            String name = TABS[i];
+            float y = 90 + i * 40 + (i > 5 ? 36 : 0);
+            text(name, 36, y + 17, 14, name.equals(tab) ? p.text : p.dim);
+            if (i < 6) text("" + Modules.ALL.stream().filter(m -> m.category.equals(name)).count(), 154, y + 17, 11, p.dim);
+            hit(20, y, 160, 34, b -> { tab = name; open = null; binding = null; search = ""; scroll = 0; });
         }
-    }
-    private static void panel(DrawContext c, int x, int y, int w, int h, int r, int fill, int edge) {
-        round(c, x, y, w, h, r, edge);
-        round(c, x + 1, y + 1, w - 2, h - 2, r - 1, fill);
-    }
-    private static void line(DrawContext c, float x1, float y1, float x2, float y2, int color) {
-        int steps = (int) Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) + 1;
-        for (int i = 0; i <= steps; i++) {
-            int x = Math.round(x1 + (x2 - x1) * i / steps), y = Math.round(y1 + (y2 - y1) * i / steps);
-            c.fill(x, y, x + 2, y + 2, col(color));
-        }
-    }
-    private static void icon(DrawContext c, String data, int x, int y, int color) {
-        for (String part : data.split(";")) {
-            String[] p = part.split(",");
-            for (int i = 0; i + 3 < p.length; i += 2)
-                line(c, x + Integer.parseInt(p[i]) * .7f, y + Integer.parseInt(p[i + 1]) * .7f,
-                        x + Integer.parseInt(p[i + 2]) * .7f, y + Integer.parseInt(p[i + 3]) * .7f, color);
-        }
+
+        text(search.isEmpty() ? tab : "Search", 214, 40, 22, p.text);
+        if (tab.equals("Appearance")) appearance();
+        else if (tab.equals("Configs")) configs();
+        else modules();
+        inspector();
     }
 
-    @Override public void render(DrawContext c, int mouseX, int mouseY, float delta) {
-        float frame = Math.min(3, delta) * Client.anim / 100f;
-        shownAt = ease(shownAt, closing ? 0 : 1, .45f * Math.max(.5f, frame));
-        if (closing && shownAt < .04f) { super.close(); return; }
-        fade = Math.max(.02f, shownAt);
-        scrollNow = ease(scrollNow, scroll, .8f * frame);
-        if (open != lastOpen) { lastOpen = open; slideIn = 40; }
-        slideIn = ease(slideIn, 0, .6f * frame);
-        scale = Math.min((width - 8) / 1100f, (height - 8) / 704f) * Client.guiScale / 100f * (.94f + .06f * shownAt);
-        ox = (width - 1100 * scale) / 2; oy = (height - 704 * scale) / 2 + (1 - shownAt) * 10;
-        int mx = (int) ((mouseX - ox) / scale), my = (int) ((mouseY - oy) / scale);
-        c.getMatrices().pushMatrix();
-        c.getMatrices().translate(ox, oy);
-        c.getMatrices().scale(scale, scale);
-        shadow(c, 0, 0, 1100, 704, 24);
-        panel(c, 0, 0, 1100, 704, 24, (Client.opacity * 255 / 100) << 24 | 0xF4F5F7, 0xFFFFFFFF);
-        c.fill(24, 1, 1076, 2, col(0xFFFFFFFF));
-        shadow(c, 14, 14, 230, 676, 16);
-        panel(c, 14, 14, 230, 676, 16, 0xB0FFFFFF, 0xFFE0E3E8);
-        icon(c, "3,8,8,12,12,5,16,12,21,8,19,19,5,19,3,8", 31, 32, accent());
-        text(c, "432K", "title", 60, 28, 0xFF111114);
-        text(c, "B E T A   R E L E A S E", "small", 60, 58, 0xFF8A8E97);
-        text(c, "MODULES", "small", 38, 106, 0xFF8A8E97);
-        int slot = Arrays.asList(CATS).indexOf(category);
-        float target = slot >= 0 ? 130 + slot * 48 : 452 + Arrays.asList(PAGES).indexOf(category) * 46;
-        pill = pill < 0 ? target : ease(pill, target, .5f * Math.min(3, delta));
-        shadow(c, 25, Math.round(pill), 208, 42, 9);
-        panel(c, 25, Math.round(pill), 208, 42, 9, 0xFFFFFFFF, 0xFFD5D8DE);
-        for (int i = 0; i < CATS.length; i++) {
-            String cat = CATS[i];
-            int y = 130 + i * 48;
-            boolean on = cat.equals(category);
-            if (!on && mx >= 25 && mx < 233 && my >= y && my < y + 42) round(c, 25, y, 208, 42, 9, 0x90FFFFFF);
-            icon(c, ICONS[i], 40, y + 12, on ? accent() : 0xFF4A4D55);
-            text(c, cat, "ui", 68, y + 15, on ? 0xFF111114 : 0xFF4A4D55);
-            text(c, "" + Modules.ALL.stream().filter(m -> m.category.equals(cat)).count(), "small", 212, y + 16, 0xFF8A8E97);
-        }
-        c.fill(42, 420, 216, 421, 0xFFE1E3E7);
-        text(c, "GENERAL", "small", 38, 432, 0xFF8A8E97);
-        for (int i = 0; i < PAGES.length; i++) {
-            int y = 452 + i * 46;
-            boolean on = PAGES[i].equals(category);
-                        icon(c, "4,6,20,6;4,12,20,12;4,18,20,18", 40, y + 12, on ? accent() : 0xFF4A4D55);
-            text(c, PAGES[i], "ui", 68, y + 15, 0xFF4A4D55);
-        }
-        c.getMatrices().pushMatrix();
-        c.getMatrices().translate(slideIn, 0);
-        if (open != null) {
-            text(c, open.name, "title", 262, 28, accent());
-            text(c, open.real ? open.description : "Menu only for now: these settings do not change the game yet", "ui", 262, 66, 0xFF6E727B);
-            button(c, 984, 34, 100, "< Back");
-            int y = 120;
-            for (var s : open.sliders) {
-                text(c, s.name + ": " + s.value, "ui", 262, y, 0xFF111114);
-                round(c, 262, y + 24, 400, 8, 4, 0xFFE1E3E7);
-                round(c, 262, y + 24, Math.max(8, 400 * (s.value - s.min) / (s.max - s.min)), 8, 4, accent());
-                y += 56;
+    private void modules() {
+        box(668, 24, 236, 32, 8, p.card);
+        outline(668, 24, 236, 32, 8, p.line);
+        text(search.isEmpty() ? "Type to search" : search, 680, 40, 13, search.isEmpty() ? p.dim : p.text);
+        var list = Modules.ALL.stream().filter(m -> search.isEmpty() ? m.category.equals(tab)
+                : m.name.toLowerCase().contains(search.toLowerCase())).toList();
+        maxScroll = Math.max(0, (list.size() + 1) / 2 * 68 - 492);
+        float smooth = anim("scroll", scroll);
+        nvgSave(vg);
+        nvgIntersectScissor(vg, 200, 76, 720, 494);
+        for (int i = 0; i < list.size(); i++) {
+            Module m = list.get(i);
+            float x = 208 + i % 2 * 354, y = 78 + i / 2 * 68 - smooth;
+            if (y > 570 || y < 16) continue;
+            boolean inside = my >= 76 && my < 570, hover = open == null && inside && over(x, y, 342, 60);
+            float h = anim(m.name, hover ? 1 : 0);
+            box(x, y - h * 2, 342, 60, 10, hover ? p.hover : p.card);
+            outline(x, y - h * 2, 342, 60, 10, p.line);
+            text(m.name, x + 16, y + 21 - h * 2, 15, p.text);
+            text(m.real ? m.description : "Menu only for now", x + 16, y + 41 - h * 2, 11, p.dim);
+            toggle(m, m.enabled, x + 290, y + 20 - h * 2);
+            if (y > 40 && y < 550) {
+                hit(x, Math.max(76, y), 342, 60, b -> open = m);
+                hit(x + 280, Math.max(76, y + 12), 56, 36, b -> { m.toggle(); Client.announce(m); Client.save(); });
             }
-            button(c, 262, y, 220, "Keybind: " + keyName(open));
-        } else if (!modules()) {
-            text(c, category, "title", 262, 28, accent());
-            var rows = rows();
-            c.enableScissor(260, 90, 1088, 690);
-            for (int i = 0; i < rows.size(); i++) {
-                int y = 96 + i * 52 - Math.round(scrollNow);
-                panel(c, 261, y, 823, 46, 9, 0xD0FFFFFF, 0xFFE2E4E8);
-                text(c, rows.get(i).label(), "ui", 280, y + 17, 0xFF111114);
-                button(c, 934, y + 5, 140, rows.get(i).button());
-            }
-            c.disableScissor();
-        } else {
-            int used = text(c, category, "accent", 262, 28, accent());
-            text(c, "Modules", "title", 262 + used + 8, 28, 0xFF111114);
-            var mods = shown();
-            text(c, mods.size() + " modules · " + mods.stream().filter(m -> m.enabled).count() + " enabled", "ui", 262, 66, 0xFF6E727B);
-            button(c, 774, 34, 310, search.isEmpty() ? "Search modules" : search + "_");
-            button(c, 265, 100, 190, "Gamemodes: " + MODES[mode]);
-            button(c, 465, 100, 130, "Show: " + STATUS[status]);
-            button(c, 1004, 100, 80, list ? "Grid" : "List");
-            c.enableScissor(260, 148, 1088, 690);
-            for (int i = 0; i < mods.size(); i++) {
-                Module m = mods.get(i);
-                int w = list ? 823 : 264, h = rowH() - 11, x = 261 + i % cols() * 275, y = 150 + i / cols() * rowH() - Math.round(scrollNow);
-                if (y > 700 || y + h < 140) continue;
-                boolean hover = mx >= x && mx < x + w && my >= y && my < y + h;
-                float up = ease(lift.getOrDefault(m, 0f), hover ? 1 : 0, .4f * Math.min(3, delta));
-                lift.put(m, up);
-                y -= Math.round(up * 3);
-                shadow(c, x, y, w, h, 14);
-                panel(c, x, y, w, h, 14, hover ? 0xF8FFFFFF : 0xD0FFFFFF, m.enabled || hover ? accent() : 0xFFE2E4E8);
-                text(c, m.name, "head", x + 19, y + (list ? 10 : 18), 0xFF111114);
-                float t = anim.getOrDefault(m, m.enabled ? 1f : 0f);
-                t += ((m.enabled ? 1 : 0) - t) * Client.anim / 100f;
-                anim.put(m, t);
-                round(c, x + w - 57, y + 14, 42, 22, 11, m.enabled ? accent() : 0xFFD9DCE1);
-                int stretch = Math.round(t * (1 - t) * 24), knob = x + w - 54 + Math.round(t * (20 - stretch));
-                shadow(c, knob, y + 17, 16 + stretch, 16, 8);
-                round(c, knob, y + 17, 16 + stretch, 16, 8, 0xFFFFFFFF);
-                var lines = textRenderer.wrapLines(styled(m.description, "small"), w - 44);
-                for (int l = 0; l < Math.min(list ? 1 : 2, lines.size()); l++)
-                    c.drawText(textRenderer, lines.get(l), x + 19, y + (list ? 37 : 49) + l * 15, col(0xFF7C808A), false);
-                if (!list) {
-                    if (!m.real) text(c, "soon", "small", x + 19, y + 93, 0xFF9AA0AA);
-                    icon(c, "9,5,16,12,9,19", x + w - 34, y + 89, 0xFF6E727B);
-                } else icon(c, "9,5,16,12,9,19", x + w - 90, y + 16, 0xFF6E727B);
-            }
-            c.disableScissor();
         }
-        c.getMatrices().popMatrix();
-        c.getMatrices().popMatrix();
+        nvgRestore(vg);
     }
 
-    private void button(DrawContext c, int x, int y, int w, String label) {
-        panel(c, x, y, w, 36, 9, 0xC8FFFFFF, 0xFFDDDFE4);
-        text(c, label, "ui", x + 14, y + 12, 0xFF26282E);
+    private void appearance() {
+        maxScroll = 0;
+        text("Theme", 214, 90, 13, p.dim);
+        for (int i = 0; i < 4; i++) { int n = i; button(NAMES[i], 214 + i * 172, 104, 160, Client.theme == i, () -> Client.theme = n); }
+        text("Accent", 214, 164, 13, p.dim);
+        int[] accents = {0x8E939C, 0x5B8CFF, 0x3DC98F, 0xF0A35E, 0xEF6A7A};
+        for (int i = 0; i < accents.length; i++) {
+            int c = accents[i];
+            float x = 214 + i * 38;
+            box(x, 178, 26, 26, 13, 0xFF000000 | c);
+            if (Client.accent == c) outline(x - 4, 174, 34, 34, 17, p.text);
+            hit(x, 178, 26, 26, b -> { Client.accent = c; Client.save(); });
+        }
+        slider("Menu size %", Client.guiScale, 60, 100, 214, 244, 320, v -> Client.guiScale = v);
+        slider("Glass opacity %", Client.opacity, 40, 100, 570, 244, 320, v -> Client.opacity = v);
+        slider("Animation speed", Client.anim, 25, 100, 214, 308, 320, v -> Client.anim = v);
+        button("Notifications: " + (Client.notify ? "on" : "off"), 214, 368, 332, false, () -> Client.notify = !Client.notify);
+        button("Restore modules on start: " + (Client.restore ? "on" : "off"), 558, 368, 332, false, () -> Client.restore = !Client.restore);
     }
-    private double localX(double x) { return (x - ox) / scale; }
-    private void slide(double x) {
-        double t = Math.max(0, Math.min(1, (localX(x) - 262) / 400));
-        dragging.set((int) Math.round(dragging.min + t * (dragging.max - dragging.min)));
-    }
-    private void go(String page) { category = page; open = null; search = ""; scroll = 0; binding = null; hexing = false; }
-    private static boolean in(double mx, double my, int x, int y, int w, int h) { return mx >= x && mx < x + w && my >= y && my < y + h; }
 
+    private void configs() {
+        maxScroll = 0;
+        for (int i = 1; i <= 3; i++) {
+            int n = i;
+            float y = 24 + i * 60;
+            text("Slot " + i + (Client.hasSlot(i) ? "" : " (empty)"), 214, y + 16, 14, p.text);
+            button("Save", 460, y, 100, false, () -> Client.saveSlot(n));
+            button("Load", 572, y, 100, false, () -> Client.loadSlot(n));
+            button("Delete", 684, y, 100, false, () -> Client.deleteSlot(n));
+        }
+        button("Copy config", 214, 280, 160, false, () -> client.keyboard.setClipboard(Client.snapshot().toString()));
+        button("Paste config", 386, 280, 160, false, () -> Client.importText(client.keyboard.getClipboard()));
+    }
+
+    private void inspector() {
+        if (open != null) shownInspector = open;
+        float t = anim("panel", open != null ? 1 : 0);
+        Module m = shownInspector;
+        if (m == null || t < .01f) return;
+        float x = 920 - 320 * t;
+        if (open != null) { hit(200, 0, 720, 580, b -> { open = null; binding = null; }); hit(x, 0, 320, 580, b -> {}); }
+        box(x, 0, 320, 580, 18, Client.theme == 2 ? 0xF0171A20 : p.side);
+        outline(x, 0, 320, 580, 18, p.line);
+        text(m.name, x + 24, 40, 20, p.text);
+        text(m.real ? "Works in game" : "Menu only for now", x + 24, 66, 12, p.dim);
+        float y = 108;
+        for (var s : m.sliders) {
+            slider(s.name, s.value, s.min, s.max, x + 24, y, 272, s::set);
+            y += 52;
+        }
+        String key = binding == m ? "Press a key (Esc clears)" : m.key < 0 ? "Keybind: none"
+                : "Keybind: " + InputUtil.Type.KEYSYM.createFromCode(m.key).getLocalizedText().getString();
+        button(key, x + 24, y, 272, false, () -> binding = m);
+    }
+
+    // ---- NanoVG frame, leaving Minecraft's GL state as it was ----
+    public void draw() {
+        long now = System.nanoTime();
+        dt = Math.min(.05f, (now - last) / 1e9f);
+        last = now;
+        int w = client.getWindow().getFramebufferWidth(), h = client.getWindow().getFramebufferHeight();
+
+        int fbo = glGetInteger(GL_DRAW_FRAMEBUFFER_BINDING), read = glGetInteger(GL_READ_FRAMEBUFFER_BINDING);
+        int program = glGetInteger(GL_CURRENT_PROGRAM), vao = glGetInteger(GL_VERTEX_ARRAY_BINDING), vbo = glGetInteger(GL_ARRAY_BUFFER_BINDING);
+        int ubo = glGetInteger(GL_UNIFORM_BUFFER_BINDING), ubo0 = glGetIntegeri(GL_UNIFORM_BUFFER_BINDING, 0);
+        long start = glGetInteger64i(GL_UNIFORM_BUFFER_START, 0), size = glGetInteger64i(GL_UNIFORM_BUFFER_SIZE, 0);
+        int unit = glGetInteger(GL_ACTIVE_TEXTURE);
+        glActiveTexture(GL_TEXTURE0);
+        int tex = glGetInteger(GL_TEXTURE_BINDING_2D), sampler = glGetInteger(GL_SAMPLER_BINDING), pbo = glGetInteger(GL_PIXEL_UNPACK_BUFFER_BINDING);
+        int[] unpack = {GL_UNPACK_ALIGNMENT, GL_UNPACK_ROW_LENGTH, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS};
+        int[] unpacked = Arrays.stream(unpack).map(n -> glGetInteger(n)).toArray();
+        int[] caps = {GL_BLEND, GL_CULL_FACE, GL_DEPTH_TEST, GL_SCISSOR_TEST, GL_STENCIL_TEST};
+        boolean[] was = new boolean[caps.length];
+        for (int i = 0; i < caps.length; i++) was[i] = glIsEnabled(caps[i]);
+        int srgb = glGetInteger(GL_BLEND_SRC_RGB), drgb = glGetInteger(GL_BLEND_DST_RGB), sa = glGetInteger(GL_BLEND_SRC_ALPHA), da = glGetInteger(GL_BLEND_DST_ALPHA);
+        int[] view = new int[4], mask = new int[4];
+        glGetIntegerv(GL_VIEWPORT, view);
+        glGetIntegerv(GL_COLOR_WRITEMASK, mask);
+
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glViewport(0, 0, w, h);
+        glBindSampler(0, 0);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+        for (int i = 1; i < 4; i++) glPixelStorei(unpack[i], 0);
+        glClear(GL_STENCIL_BUFFER_BIT);
+
+        if (vg == 0) create();
+        float open01 = anim("open", closing ? 0 : 1);
+        scale = Math.min(w / 980f, h / 640f) * Client.guiScale / 100f * (.96f + .04f * open01);
+        ox = (w - 920 * scale) / 2; oy = (h - 580 * scale) / 2 + (1 - open01) * 14;
+        mx = (mouseX * (float) w / width - ox) / scale; my = (mouseY * (float) h / height - oy) / scale;
+        nvgBeginFrame(vg, w, h, 1);
+        nvgTranslate(vg, ox, oy);
+        nvgScale(vg, scale, scale);
+        nvgGlobalAlpha(vg, open01);
+        hits.clear();
+        layout();
+        nvgEndFrame(vg);
+
+        for (int i = 0; i < 4; i++) glPixelStorei(unpack[i], unpacked[i]);
+        glBindBuffer(GL_PIXEL_UNPACK_BUFFER, pbo);
+        glBindTexture(GL_TEXTURE_2D, tex);
+        glBindSampler(0, sampler);
+        glActiveTexture(unit);
+        glUseProgram(program);
+        glBindVertexArray(vao);
+        glBindBuffer(GL_ARRAY_BUFFER, vbo);
+        if (size > 0) glBindBufferRange(GL_UNIFORM_BUFFER, 0, ubo0, start, size); else glBindBufferBase(GL_UNIFORM_BUFFER, 0, ubo0);
+        glBindBuffer(GL_UNIFORM_BUFFER, ubo);
+        for (int i = 0; i < caps.length; i++) if (was[i]) glEnable(caps[i]); else glDisable(caps[i]);
+        glBlendFuncSeparate(srgb, drgb, sa, da);
+        glColorMask(mask[0] != 0, mask[1] != 0, mask[2] != 0, mask[3] != 0);
+        glViewport(view[0], view[1], view[2], view[3]);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        if (closing && open01 < .03f) client.setScreen(null);
+    }
+
+    private static void create() {
+        vg = nvgCreate(NVG_ANTIALIAS | NVG_STENCIL_STROKES);
+        color = NVGColor.calloc();
+        paint = NVGPaint.calloc();
+        try (var in = ClickGui.class.getResourceAsStream("/assets/k432/font/inter.ttf")) {
+            byte[] bytes = in.readAllBytes();
+            font = MemoryUtil.memAlloc(bytes.length).put(bytes).flip();
+        } catch (Exception e) { throw new IllegalStateException("Could not load the menu font", e); }
+        if (vg == 0 || nvgCreateFontMem(vg, "ui", font, false) < 0) throw new IllegalStateException("NanoVG did not start");
+    }
+
+    // ---- input ----
+    private double canvasX(double guiX) { return (guiX * client.getWindow().getFramebufferWidth() / width - ox) / scale; }
     @Override public boolean mouseClicked(Click click, boolean doubled) {
-        double mx = localX(click.x()), my = (click.y() - oy) / scale;
-        if (mx < 244) {
-            for (int i = 0; i < CATS.length; i++) if (in(mx, my, 25, 130 + i * 48, 208, 42)) go(CATS[i]);
-            for (int i = 0; i < PAGES.length; i++) if (in(mx, my, 25, 452 + i * 46, 208, 42)) go(PAGES[i]);
-        } else if (open != null) {
-            if (in(mx, my, 984, 34, 100, 36)) { open = null; binding = null; return true; }
-            int y = 120;
-            for (var s : open.sliders) {
-                if (in(mx, my, 262, y + 18, 401, 22)) { dragging = s; slide(click.x()); }
-                y += 56;
-            }
-            if (in(mx, my, 262, y, 220, 36)) binding = open;
-        } else if (!modules()) {
-            var rows = rows();
-            for (int i = 0; i < rows.size(); i++)
-                if (my >= 90 && my < 690 && in(mx, my, 934, 101 + i * 52 - scroll, 140, 36)) {
-                    rows.get(i).action().run();
-                    if (click.button() == 1 && category.equals("Keybinds")) { binding.key = -1; binding = null; Client.save(); }
-                    break;
-                }
-        } else if (in(mx, my, 265, 100, 190, 36)) { mode = (mode + 1) % MODES.length; scroll = 0; }
-        else if (in(mx, my, 465, 100, 130, 36)) { status = (status + 1) % 3; scroll = 0; }
-        else if (in(mx, my, 1004, 100, 80, 36)) { list = !list; scroll = 0; }
-        else if (my >= 148 && my < 690) {
-            var mods = shown();
-            for (int i = 0; i < mods.size(); i++) {
-                int w = list ? 823 : 264, x = 261 + i % cols() * 275, y = 150 + i / cols() * rowH() - scroll;
-                if (!in(mx, my, x, y, w, rowH() - 11)) continue;
-                Module m = mods.get(i);
-                boolean arrow = list ? mx > x + w - 100 && mx < x + w - 65 : my > y + 80;
-                if (arrow || click.button() == 1) open = m;
-                else { m.toggle(); Client.announce(m); Client.save(); }
-                break;
-            }
+        double x = canvasX(click.x()), y = (click.y() * client.getWindow().getFramebufferHeight() / height - oy) / scale;
+        for (int i = hits.size() - 1; i >= 0; i--) {
+            Hit h = hits.get(i);
+            if (x < h.x() || x >= h.x() + h.w() || y < h.y() || y >= h.y() + h.h()) continue;
+            if (h.drag() != null) { dragging = h.drag(); dragging.accept(x); }
+            else h.click().accept(click.button());
+            break;
         }
         return true;
     }
-    @Override public boolean mouseDragged(Click click, double dx, double dy) { if (dragging != null) slide(click.x()); return true; }
+    @Override public boolean mouseDragged(Click click, double dx, double dy) { if (dragging != null) dragging.accept(canvasX(click.x())); return true; }
     @Override public boolean mouseReleased(Click click) { if (dragging != null) Client.save(); dragging = null; return true; }
     @Override public boolean mouseScrolled(double x, double y, double h, double v) {
-        int max = Math.max(0, modules() ? (shown().size() + cols() - 1) / cols() * rowH() - 540 : rows().size() * 52 - 590);
-        scroll = Math.max(0, Math.min(max, scroll - (int) (v * 40)));
+        scroll = Math.max(0, Math.min(maxScroll, scroll - (float) v * 48));
         return true;
     }
     @Override public boolean keyPressed(KeyInput in) {
         int k = in.key();
         if (binding != null) { binding.key = k == 256 || k == 344 ? -1 : k; binding = null; Client.save(); return true; }
-        if (hexing && k == 257) {
-            if (hex.matches("[0-9a-fA-F]{6}")) { Client.accent = Integer.parseInt(hex, 16); Client.save(); }
-            hexing = false; return true;
-        }
+        if (k == 256 && open != null) { open = null; return true; }
         if (k == 259 && !search.isEmpty()) { search = search.substring(0, search.length() - 1); return true; }
         return super.keyPressed(in);
     }
     @Override public boolean charTyped(CharInput in) {
-        if (hexing) { if (hex.length() < 6) hex += in.asString(); }
-        else if (open == null && modules() && search.length() < 24) { search += in.asString(); scroll = 0; }
+        if (open == null && search.length() < 24) { search += in.asString(); scroll = 0; if (tab.equals("Appearance") || tab.equals("Configs")) tab = "Combat"; }
         return true;
     }
 }

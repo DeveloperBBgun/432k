@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 
 public class Client implements ClientModInitializer {
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("432k.json");
-    static int accent = 0x8E939C, guiScale = 100, anim = 25, opacity = 97;
+    static int accent = 0x8E939C, guiScale = 100, anim = 25, opacity = 80, theme = 0;
     static boolean notify = true, restore = true;
     private final Set<Integer> held = new HashSet<>();
     private Set<Integer> keys = new HashSet<>();
@@ -60,6 +60,7 @@ public class Client implements ClientModInitializer {
         root.addProperty("glass", accent);
         root.addProperty("guiScale", guiScale);
         root.addProperty("anim", anim);
+        root.addProperty("theme", theme);
         root.addProperty("opacity", opacity);
         root.addProperty("notify", notify);
         root.addProperty("restore", restore);
@@ -80,6 +81,7 @@ public class Client implements ClientModInitializer {
             if (root.has("guiScale")) guiScale = Math.max(60, Math.min(100, root.get("guiScale").getAsInt()));
             if (root.has("anim")) anim = Math.max(25, Math.min(100, root.get("anim").getAsInt()));
             if (root.has("opacity")) opacity = Math.max(40, Math.min(100, root.get("opacity").getAsInt()));
+            if (root.has("theme")) theme = Math.floorMod(root.get("theme").getAsInt(), 4);
             if (root.has("notify")) notify = root.get("notify").getAsBoolean();
             if (root.has("restore")) restore = root.get("restore").getAsBoolean();
             for (Module m : Modules.ALL) {
