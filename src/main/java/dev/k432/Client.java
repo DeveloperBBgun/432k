@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 
 public class Client implements ClientModInitializer {
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("432k.json");
-    static int accent = 0x8E939C, guiScale = 100, anim = 25, opacity = 80, theme = 0;
+    static int accent = 0x8E939C, guiScale = 100, anim = 25, opacity = 88, theme = 3;
     static boolean notify = true, restore = true;
     private final Set<Integer> held = new HashSet<>();
     private Set<Integer> keys = new HashSet<>();

@@ -6,14 +6,15 @@ import net.minecraft.screen.slot.SlotActionType;
 
 public final class Modules {
     public static final class Sprint extends Module {
-        Sprint() { super("Auto Sprint", "Movement", "Sprints while you walk forward"); }
+        final Slider mode = slider("Sprint mode", 0, 1, 0);
+        Sprint() { super("Auto Sprint", "Movement", "Sprints while you walk forward"); mode.labels = new String[] {"Forward only", "Any direction"}; }
         @Override void tick() {
             if (mc.options.forwardKey.isPressed() && !mc.player.isSneaking() && !mc.player.horizontalCollision
                     && mc.player.getHungerManager().getFoodLevel() > 6) mc.player.setSprinting(true);
         }
     }
     public static final class Totem extends Module {
-        final Slider health = slider("Swap at health", 1, 20, 20), delay = slider("Delay (ticks)", 0, 20, 2);
+        final Slider health = slider("Swap at health", 1, 20, 14), delay = slider("Delay (ticks)", 0, 20, 2);
         private int wait;
         Totem() { super("Auto Totem", "Combat", "Moves a totem to your offhand (own world only)"); }
         @Override void tick() {
@@ -32,12 +33,14 @@ public final class Modules {
     }
     public static final class PlayerEsp extends Module {
         public final Slider range = slider("Range", 8, 256, 128), red = slider("Red", 0, 255, 168),
-                green = slider("Green", 0, 255, 140), blue = slider("Blue", 0, 255, 255);
+                green = slider("Green", 0, 255, 140), blue = slider("Blue", 0, 255, 255),
+                lineWidth = slider("Outline width", 1, 5, 2);
         PlayerEsp() { super("Player ESP", "Visual", "Outlines other players through walls"); }
         public int color() { return red.value << 16 | green.value << 8 | blue.value; }
     }
     public static final class Hud extends Module {
-        final Slider x = slider("X", 0, 1000, 4), y = slider("Y", 0, 600, 4);
+        final Slider x = slider("X", 0, 1000, 4), y = slider("Y", 0, 600, 4),
+                scale = slider("HUD scale %", 50, 200, 100);
         Hud() { super("Coordinates", "Visual", "FPS, coordinates and active modules"); }
     }
 

@@ -44,10 +44,10 @@ public class ClickGui extends Screen {
     private Module open, shownInspector, binding;
     private DoubleConsumer dragging;
     private boolean closing;
-    private float scale = 1, ox, oy, mx, my, scroll, maxScroll, dt;
+    private float scale = 1, ox, oy, mx, my, scroll, maxScroll, inspectorScroll, inspectorMaxScroll, dt;
     private int mouseX, mouseY;
     private long last = System.nanoTime();
-    private Pal p = THEMES[0];
+    private Pal p = THEMES[3];
 
     ClickGui() { super(Text.literal("432k")); }
     @Override public boolean shouldPause() { return false; }
@@ -182,7 +182,7 @@ public class ClickGui extends Screen {
             text(m.real ? m.description : "Menu only for now", x + 16, y + 41 - h * 2, 11, p.dim);
             toggle(m, m.enabled, x + 290, y + 20 - h * 2);
             if (y > 40 && y < 550) {
-                hit(x, Math.max(76, y), 342, 60, b -> open = m);
+                hit(x, Math.max(76, y), 342, 60, b -> { open = m; inspectorScroll = 0; });
                 hit(x + 280, Math.max(76, y + 12), 56, 36, b -> { m.toggle(); Client.announce(m); Client.save(); });
             }
         }
@@ -229,24 +229,37 @@ public class ClickGui extends Screen {
         Module m = shownInspector;
         if (m == null || t < .01f) return;
         float x = 920 - 320 * t;
-        if (open != null) { hit(200, 0, 720, 580, b -> { open = null; binding = null; }); hit(x, 0, 320, 580, b -> {}); }
+        if (open != null) {
+            hit(200, 0, 720, 580, b -> { open = null; binding = null; });
+            hit(x, 0, 320, 580, b -> {});
+        }
         box(x, 0, 320, 580, 18, Client.theme == 2 ? 0xF0171A20 : p.side);
         outline(x, 0, 320, 580, 18, p.line);
         text(m.name, x + 24, 40, 20, p.text);
-        text(m.real ? "Works in game" : "Menu only for now", x + 24, 66, 12, p.dim);
-        float y = 108;
-        for (var s : m.sliders) {
-            if (s.labels != null) {
-                button(s.name + ": " + s.labels[s.value], x + 24, y - 10, 272, false, () -> s.set((s.value + 1) % s.labels.length));
-                y += 44;
-            } else {
-                slider(s.name, s.value, s.min, s.max, x + 24, y, 272, s::set);
-                y += 52;
+        text(m.real ? "Works in game" : "Settings preview — module not implemented", x + 24, 66, 11, p.dim);
+
+        float contentHeight = m.sliders.size() * 52f + 54f;
+        inspectorMaxScroll = Math.max(0, contentHeight - 430f);
+        inspectorScroll = Math.max(0, Math.min(inspectorMaxScroll, inspectorScroll));
+        nvgSave(vg);
+        nvgIntersectScissor(vg, x + 12, 88, 296, 420);
+        float y = 108 - inspectorScroll;
+        for (var setting : m.sliders) {
+            if (y > 70 && y < 520) {
+                if (setting.labels != null) {
+                    button(setting.name + ": " + setting.labels[setting.value], x + 24, y - 10, 272, false,
+                            () -> { setting.set((setting.value + 1) % setting.labels.length); Client.save(); });
+                } else {
+                    slider(setting.name, setting.value, setting.min, setting.max, x + 24, y, 272, setting::set);
+                }
             }
+            y += setting.labels != null ? 44 : 52;
         }
         String key = binding == m ? "Press a key (Esc clears)" : m.key < 0 ? "Keybind: none"
                 : "Keybind: " + InputUtil.Type.KEYSYM.createFromCode(m.key).getLocalizedText().getString();
-        button(key, x + 24, y, 272, false, () -> binding = m);
+        if (y > 70 && y < 520) button(key, x + 24, y, 272, false, () -> binding = m);
+        nvgRestore(vg);
+        if (inspectorMaxScroll > 0) text("Scroll for more settings", x + 24, 548, 10, p.dim);
     }
 
     // ---- NanoVG frame, leaving Minecraft's GL state as it was ----
@@ -339,7 +352,11 @@ public class ClickGui extends Screen {
     @Override public boolean mouseDragged(Click click, double dx, double dy) { if (dragging != null) dragging.accept(canvasX(click.x())); return true; }
     @Override public boolean mouseReleased(Click click) { if (dragging != null) Client.save(); dragging = null; return true; }
     @Override public boolean mouseScrolled(double x, double y, double h, double v) {
-        scroll = Math.max(0, Math.min(maxScroll, scroll - (float) v * 48));
+        if (open != null && mx >= 600) {
+            inspectorScroll = Math.max(0, Math.min(inspectorMaxScroll, inspectorScroll - (float) v * 42));
+        } else {
+            scroll = Math.max(0, Math.min(maxScroll, scroll - (float) v * 48));
+        }
         return true;
     }
     @Override public boolean keyPressed(KeyInput in) {
