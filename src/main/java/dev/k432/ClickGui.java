@@ -30,6 +30,24 @@ public class ClickGui extends Screen {
     private int scroll;
     private final Map<Module, Float> anim = new HashMap<>();
 
+    private static float fade = 1;
+    private float shownAt, scrollNow, pill = -1, slideIn;
+    private boolean closing;
+    private Module lastOpen;
+    private final Map<Module, Float> lift = new HashMap<>();
+
+    private static int col(int argb) { return (Math.round((argb >>> 24) * fade) << 24) | (argb & 0xFFFFFF); }
+    private static float ease(float from, float to, float speed) { return from + (to - from) * Math.min(1, speed); }
+    private static void shadow(DrawContext c, int x, int y, int w, int h, int r) {
+        for (int i = 5; i > 0; i--) round(c, x - i, y - i + 3, w + i * 2, h + i * 2, r + i, 0x05202838);
+    }
+
+    @Override public void renderBackground(DrawContext c, int mouseX, int mouseY, float delta) {
+        applyBlur(c);
+        c.fill(0, 0, width, height, (Math.round(70 * shownAt) << 24) | 0xFFFFFF);
+    }
+    @Override public void close() { closing = true; }
+
     ClickGui() { super(Text.literal("432k")); }
     @Override public boolean shouldPause() { return false; }
 
@@ -40,7 +58,7 @@ public class ClickGui extends Screen {
     private int text(DrawContext c, String s, String font, int x, int y, int color) {
         Text t = styled(s, font);
         int drop = switch (font) { case "title", "accent" -> 11; case "head" -> 4; case "ui" -> 3; default -> 2; };
-        c.drawText(textRenderer, t, x, y + drop, color, false);
+        c.drawText(textRenderer, t, x, y + drop, col(color | 0), false);
         return textRenderer.getWidth(t);
     }
     private List<Module> shown() {
@@ -66,8 +84,8 @@ public class ClickGui extends Screen {
                 out.add(done("Restore modules on startup", Client.restore ? "On" : "Off", () -> Client.restore = !Client.restore));
             }
             case "Theme" -> {
-                int[] colors = {0xA78BFA, 0x5AA9FF, 0xFF6478};
-                String[] names = {"Purple", "Blue", "Red"};
+                int[] colors = {0x8E939C, 0x3C3F46, 0xB9C0CA};
+                String[] names = {"Silver", "Graphite", "Pearl"};
                 for (int i = 0; i < 3; i++) { int col = colors[i]; out.add(done(names[i] + " theme", "Use", () -> Client.accent = col)); }
                 out.add(new Row("Custom colour (type 6 hex digits, then Enter)", hexing ? "#" + hex + "_" : "Type", () -> { hexing = true; hex = ""; }));
                 out.add(done("Background opacity", Client.opacity + "%", () -> Client.opacity = next(Client.opacity, 40, 100, 10)));
@@ -91,11 +109,11 @@ public class ClickGui extends Screen {
     }
 
     private static void round(DrawContext c, int x, int y, int w, int h, int r, int color) {
-        c.fill(x, y + r, x + w, y + h - r, color);
+        c.fill(x, y + r, x + w, y + h - r, col(color));
         for (int i = 0; i < r; i++) {
             int in = r - (int) Math.round(Math.sqrt(r * r - (r - i - .5) * (r - i - .5)));
-            c.fill(x + in, y + i, x + w - in, y + i + 1, color);
-            c.fill(x + in, y + h - i - 1, x + w - in, y + h - i, color);
+            c.fill(x + in, y + i, x + w - in, y + i + 1, col(color));
+            c.fill(x + in, y + h - i - 1, x + w - in, y + h - i, col(color));
         }
     }
     private static void panel(DrawContext c, int x, int y, int w, int h, int r, int fill, int edge) {
@@ -106,7 +124,7 @@ public class ClickGui extends Screen {
         int steps = (int) Math.max(Math.abs(x2 - x1), Math.abs(y2 - y1)) + 1;
         for (int i = 0; i <= steps; i++) {
             int x = Math.round(x1 + (x2 - x1) * i / steps), y = Math.round(y1 + (y2 - y1) * i / steps);
-            c.fill(x, y, x + 2, y + 2, color);
+            c.fill(x, y, x + 2, y + 2, col(color));
         }
     }
     private static void icon(DrawContext c, String data, int x, int y, int color) {
@@ -119,45 +137,60 @@ public class ClickGui extends Screen {
     }
 
     @Override public void render(DrawContext c, int mouseX, int mouseY, float delta) {
-        scale = Math.min((width - 8) / 1100f, (height - 8) / 704f) * Client.guiScale / 100f;
-        ox = (width - 1100 * scale) / 2; oy = (height - 704 * scale) / 2;
+        float frame = Math.min(3, delta) * Client.anim / 100f;
+        shownAt = ease(shownAt, closing ? 0 : 1, .45f * Math.max(.5f, frame));
+        if (closing && shownAt < .04f) { super.close(); return; }
+        fade = Math.max(.02f, shownAt);
+        scrollNow = ease(scrollNow, scroll, .8f * frame);
+        if (open != lastOpen) { lastOpen = open; slideIn = 40; }
+        slideIn = ease(slideIn, 0, .6f * frame);
+        scale = Math.min((width - 8) / 1100f, (height - 8) / 704f) * Client.guiScale / 100f * (.94f + .06f * shownAt);
+        ox = (width - 1100 * scale) / 2; oy = (height - 704 * scale) / 2 + (1 - shownAt) * 10;
         int mx = (int) ((mouseX - ox) / scale), my = (int) ((mouseY - oy) / scale);
         c.getMatrices().pushMatrix();
         c.getMatrices().translate(ox, oy);
         c.getMatrices().scale(scale, scale);
-        panel(c, 0, 0, 1100, 704, 24, (Client.opacity * 255 / 100) << 24 | 0x070818, 0xFF1B1C3A);
-        panel(c, 14, 14, 230, 676, 16, 0xFF0E1024, 0xFF2B2754);
+        shadow(c, 0, 0, 1100, 704, 24);
+        panel(c, 0, 0, 1100, 704, 24, (Client.opacity * 255 / 100) << 24 | 0xF4F5F7, 0xFFFFFFFF);
+        c.fill(24, 1, 1076, 2, col(0xFFFFFFFF));
+        shadow(c, 14, 14, 230, 676, 16);
+        panel(c, 14, 14, 230, 676, 16, 0xB0FFFFFF, 0xFFE0E3E8);
         icon(c, "3,8,8,12,12,5,16,12,21,8,19,19,5,19,3,8", 31, 32, accent());
-        text(c, "432K", "title", 60, 28, 0xFFF4F4FF);
-        text(c, "B E T A   R E L E A S E", "small", 60, 58, 0xFF666A94);
-        text(c, "MODULES", "small", 38, 106, 0xFF565A82);
+        text(c, "432K", "title", 60, 28, 0xFF111114);
+        text(c, "B E T A   R E L E A S E", "small", 60, 58, 0xFF8A8E97);
+        text(c, "MODULES", "small", 38, 106, 0xFF8A8E97);
+        int slot = Arrays.asList(CATS).indexOf(category);
+        float target = slot >= 0 ? 130 + slot * 48 : 452 + Arrays.asList(PAGES).indexOf(category) * 46;
+        pill = pill < 0 ? target : ease(pill, target, .5f * Math.min(3, delta));
+        shadow(c, 25, Math.round(pill), 208, 42, 9);
+        panel(c, 25, Math.round(pill), 208, 42, 9, 0xFFFFFFFF, 0xFFD5D8DE);
         for (int i = 0; i < CATS.length; i++) {
             String cat = CATS[i];
             int y = 130 + i * 48;
             boolean on = cat.equals(category);
-            if (on) panel(c, 25, y, 208, 42, 9, 0xFF252452, 0xFF4A3F85);
-            else if (mx >= 25 && mx < 233 && my >= y && my < y + 42) round(c, 25, y, 208, 42, 9, 0xFF171A36);
-            icon(c, ICONS[i], 40, y + 12, on ? accent() : 0xFFB9BBD8);
-            text(c, cat, "ui", 68, y + 15, on ? 0xFFFFFFFF : 0xFFB9BBD8);
-            text(c, "" + Modules.ALL.stream().filter(m -> m.category.equals(cat)).count(), "small", 212, y + 16, 0xFF77799E);
+            if (!on && mx >= 25 && mx < 233 && my >= y && my < y + 42) round(c, 25, y, 208, 42, 9, 0x90FFFFFF);
+            icon(c, ICONS[i], 40, y + 12, on ? accent() : 0xFF4A4D55);
+            text(c, cat, "ui", 68, y + 15, on ? 0xFF111114 : 0xFF4A4D55);
+            text(c, "" + Modules.ALL.stream().filter(m -> m.category.equals(cat)).count(), "small", 212, y + 16, 0xFF8A8E97);
         }
-        c.fill(42, 420, 216, 421, 0xFF1D1F40);
-        text(c, "GENERAL", "small", 38, 432, 0xFF565A82);
+        c.fill(42, 420, 216, 421, 0xFFE1E3E7);
+        text(c, "GENERAL", "small", 38, 432, 0xFF8A8E97);
         for (int i = 0; i < PAGES.length; i++) {
             int y = 452 + i * 46;
             boolean on = PAGES[i].equals(category);
-            if (on) panel(c, 25, y, 208, 42, 9, 0xFF252452, 0xFF4A3F85);
-            icon(c, "4,6,20,6;4,12,20,12;4,18,20,18", 40, y + 12, on ? accent() : 0xFFB9BBD8);
-            text(c, PAGES[i], "ui", 68, y + 15, 0xFFB9BBD8);
+                        icon(c, "4,6,20,6;4,12,20,12;4,18,20,18", 40, y + 12, on ? accent() : 0xFF4A4D55);
+            text(c, PAGES[i], "ui", 68, y + 15, 0xFF4A4D55);
         }
+        c.getMatrices().pushMatrix();
+        c.getMatrices().translate(slideIn, 0);
         if (open != null) {
             text(c, open.name, "title", 262, 28, accent());
-            text(c, open.real ? open.description : "Menu only for now: these settings do not change the game yet", "ui", 262, 66, 0xFFA6A8C6);
+            text(c, open.real ? open.description : "Menu only for now: these settings do not change the game yet", "ui", 262, 66, 0xFF6E727B);
             button(c, 984, 34, 100, "< Back");
             int y = 120;
             for (var s : open.sliders) {
-                text(c, s.name + ": " + s.value, "ui", 262, y, 0xFFF4F4FF);
-                round(c, 262, y + 24, 400, 8, 4, 0xFF1D1F40);
+                text(c, s.name + ": " + s.value, "ui", 262, y, 0xFF111114);
+                round(c, 262, y + 24, 400, 8, 4, 0xFFE1E3E7);
                 round(c, 262, y + 24, Math.max(8, 400 * (s.value - s.min) / (s.max - s.min)), 8, 4, accent());
                 y += 56;
             }
@@ -167,17 +200,17 @@ public class ClickGui extends Screen {
             var rows = rows();
             c.enableScissor(260, 90, 1088, 690);
             for (int i = 0; i < rows.size(); i++) {
-                int y = 96 + i * 52 - scroll;
-                panel(c, 261, y, 823, 46, 9, 0xFF0F1126, 0xFF1E2040);
-                text(c, rows.get(i).label(), "ui", 280, y + 17, 0xFFF4F4FF);
+                int y = 96 + i * 52 - Math.round(scrollNow);
+                panel(c, 261, y, 823, 46, 9, 0xD0FFFFFF, 0xFFE2E4E8);
+                text(c, rows.get(i).label(), "ui", 280, y + 17, 0xFF111114);
                 button(c, 934, y + 5, 140, rows.get(i).button());
             }
             c.disableScissor();
         } else {
             int used = text(c, category, "accent", 262, 28, accent());
-            text(c, "Modules", "title", 262 + used + 8, 28, 0xFFF4F4FF);
+            text(c, "Modules", "title", 262 + used + 8, 28, 0xFF111114);
             var mods = shown();
-            text(c, mods.size() + " modules · " + mods.stream().filter(m -> m.enabled).count() + " enabled", "ui", 262, 66, 0xFFA6A8C6);
+            text(c, mods.size() + " modules · " + mods.stream().filter(m -> m.enabled).count() + " enabled", "ui", 262, 66, 0xFF6E727B);
             button(c, 774, 34, 310, search.isEmpty() ? "Search modules" : search + "_");
             button(c, 265, 100, 190, "Gamemodes: " + MODES[mode]);
             button(c, 465, 100, 130, "Show: " + STATUS[status]);
@@ -185,32 +218,39 @@ public class ClickGui extends Screen {
             c.enableScissor(260, 148, 1088, 690);
             for (int i = 0; i < mods.size(); i++) {
                 Module m = mods.get(i);
-                int w = list ? 823 : 264, h = rowH() - 11, x = 261 + i % cols() * 275, y = 150 + i / cols() * rowH() - scroll;
+                int w = list ? 823 : 264, h = rowH() - 11, x = 261 + i % cols() * 275, y = 150 + i / cols() * rowH() - Math.round(scrollNow);
                 if (y > 700 || y + h < 140) continue;
                 boolean hover = mx >= x && mx < x + w && my >= y && my < y + h;
-                panel(c, x, y, w, h, 10, hover ? 0xFF151833 : 0xFF0F1126, m.enabled || hover ? accent() : 0xFF1E2040);
-                text(c, m.name, "head", x + 19, y + (list ? 10 : 18), 0xFFF4F4FF);
+                float up = ease(lift.getOrDefault(m, 0f), hover ? 1 : 0, .4f * Math.min(3, delta));
+                lift.put(m, up);
+                y -= Math.round(up * 3);
+                shadow(c, x, y, w, h, 14);
+                panel(c, x, y, w, h, 14, hover ? 0xF8FFFFFF : 0xD0FFFFFF, m.enabled || hover ? accent() : 0xFFE2E4E8);
+                text(c, m.name, "head", x + 19, y + (list ? 10 : 18), 0xFF111114);
                 float t = anim.getOrDefault(m, m.enabled ? 1f : 0f);
                 t += ((m.enabled ? 1 : 0) - t) * Client.anim / 100f;
                 anim.put(m, t);
-                round(c, x + w - 57, y + 14, 42, 22, 11, m.enabled ? accent() : 0xFF05060F);
-                round(c, x + w - 54 + Math.round(t * 20), y + 17, 16, 16, 8, 0xFFF3F2FF);
+                round(c, x + w - 57, y + 14, 42, 22, 11, m.enabled ? accent() : 0xFFD9DCE1);
+                int stretch = Math.round(t * (1 - t) * 24), knob = x + w - 54 + Math.round(t * (20 - stretch));
+                shadow(c, knob, y + 17, 16 + stretch, 16, 8);
+                round(c, knob, y + 17, 16 + stretch, 16, 8, 0xFFFFFFFF);
                 var lines = textRenderer.wrapLines(styled(m.description, "small"), w - 44);
                 for (int l = 0; l < Math.min(list ? 1 : 2, lines.size()); l++)
-                    c.drawText(textRenderer, lines.get(l), x + 19, y + (list ? 37 : 49) + l * 15, 0xFF62658C, false);
+                    c.drawText(textRenderer, lines.get(l), x + 19, y + (list ? 37 : 49) + l * 15, col(0xFF7C808A), false);
                 if (!list) {
-                    if (!m.real) text(c, "soon", "small", x + 19, y + 93, 0xFF4C4F72);
-                    icon(c, "9,5,16,12,9,19", x + w - 34, y + 89, 0xFFAAACC8);
-                } else icon(c, "9,5,16,12,9,19", x + w - 90, y + 16, 0xFFAAACC8);
+                    if (!m.real) text(c, "soon", "small", x + 19, y + 93, 0xFF9AA0AA);
+                    icon(c, "9,5,16,12,9,19", x + w - 34, y + 89, 0xFF6E727B);
+                } else icon(c, "9,5,16,12,9,19", x + w - 90, y + 16, 0xFF6E727B);
             }
             c.disableScissor();
         }
         c.getMatrices().popMatrix();
+        c.getMatrices().popMatrix();
     }
 
     private void button(DrawContext c, int x, int y, int w, String label) {
-        panel(c, x, y, w, 36, 9, 0xFF0B0D20, 0xFF2B2E5C);
-        text(c, label, "ui", x + 14, y + 12, 0xFFD8D9F0);
+        panel(c, x, y, w, 36, 9, 0xC8FFFFFF, 0xFFDDDFE4);
+        text(c, label, "ui", x + 14, y + 12, 0xFF26282E);
     }
     private double localX(double x) { return (x - ox) / scale; }
     private void slide(double x) {

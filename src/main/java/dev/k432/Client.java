@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 
 public class Client implements ClientModInitializer {
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("432k.json");
-    static int accent = 0xA78BFA, guiScale = 100, anim = 25, opacity = 97;
+    static int accent = 0x8E939C, guiScale = 100, anim = 25, opacity = 97;
     static boolean notify = true, restore = true;
     private final Set<Integer> held = new HashSet<>();
     private Set<Integer> keys = new HashSet<>();
@@ -57,7 +57,7 @@ public class Client implements ClientModInitializer {
 
     static JsonObject snapshot() {
         JsonObject root = new JsonObject();
-        root.addProperty("color", accent);
+        root.addProperty("glass", accent);
         root.addProperty("guiScale", guiScale);
         root.addProperty("anim", anim);
         root.addProperty("opacity", opacity);
@@ -76,7 +76,7 @@ public class Client implements ClientModInitializer {
     static void importText(String text) {
         try {
             JsonObject root = JsonParser.parseString(text).getAsJsonObject();
-            if (root.has("color")) accent = root.get("color").getAsInt() & 0xFFFFFF;
+            if (root.has("glass")) accent = root.get("glass").getAsInt() & 0xFFFFFF;
             if (root.has("guiScale")) guiScale = Math.max(60, Math.min(100, root.get("guiScale").getAsInt()));
             if (root.has("anim")) anim = Math.max(25, Math.min(100, root.get("anim").getAsInt()));
             if (root.has("opacity")) opacity = Math.max(40, Math.min(100, root.get("opacity").getAsInt()));
