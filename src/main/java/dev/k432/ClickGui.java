@@ -24,6 +24,13 @@ public class ClickGui extends Screen {
         new Pal(0xFFF7F7F8, 0xFFEFEFF1, 0xFFFFFFFF, 0xFFF3F4F6, 0xFFE3E4E8, 0xFF111113, 0xFF74767E)};
     private static final String[] NAMES = {"True Black", "Graphite", "Glass", "Light"},
             TABS = {"Combat", "Mace", "Misc", "Movement", "Spear", "Visual", "Appearance", "Configs"};
+    // Polylines on a 24 x 24 grid: x,y pairs, ';' starts a new line. Same order as TABS.
+    private static final String[] ICONS = {
+        "5,19,19,5;14,5,19,5,19,10;5,5,19,19", "13,3,21,11,17,15,9,7,13,3;12,11,4,20",
+        "4,4,10,4,10,10,4,10,4,4;14,4,20,4,20,10,14,10,14,4;4,14,10,14,10,20,4,20,4,14;14,14,20,14,20,20,14,20,14,14",
+        "5,5,12,12,5,19;12,5,19,12,12,19", "4,20,17,7;14,4,21,3,20,10,14,4",
+        "2,12,6,7,12,5,18,7,22,12,18,17,12,19,6,17,2,12;10,12,12,10,14,12,12,14,10,12",
+        "4,7,20,7;4,17,20,17;9,4,9,10;15,14,15,20", "3,6,9,6,11,8,21,8,21,19,3,19,3,6"};
     private record Hit(float x, float y, float w, float h, IntConsumer click, DoubleConsumer drag) {}
 
     private static long vg;
@@ -99,6 +106,20 @@ public class ClickGui extends Screen {
         hits.add(new Hit(x - 7, y + 10, w + 14, 20, null, drag));
     }
 
+    private void icon(String data, float x, float y, int c) {
+        nvgBeginPath(vg);
+        for (String part : data.split(";")) {
+            String[] n = part.split(",");
+            for (int i = 0; i + 1 < n.length; i += 2) {
+                float px = x + Integer.parseInt(n[i]) * .7f, py = y + Integer.parseInt(n[i + 1]) * .7f;
+                if (i == 0) nvgMoveTo(vg, px, py); else nvgLineTo(vg, px, py);
+            }
+        }
+        nvgLineCap(vg, NVG_ROUND); nvgLineJoin(vg, NVG_ROUND);
+        nvgStrokeWidth(vg, 1.5f); nvgStrokeColor(vg, rgba(c)); nvgStroke(vg);
+    }
+    private static float tabY(int i) { return i < 6 ? 90 + i * 40 : 484 + (i - 6) * 40; }
+
     // ---- layout on a 920 x 580 canvas ----
     private void layout() {
         p = THEMES[Client.theme];
@@ -120,13 +141,14 @@ public class ClickGui extends Screen {
         text("432K", 28, 40, 24, p.text);
         text("BETA RELEASE", 28, 61, 9, p.dim);
         int index = Arrays.asList(TABS).indexOf(tab);
-        float pill = anim("side", 90 + index * 40 + (index > 5 ? 36 : 0));
+        float pill = anim("side", tabY(index));
         box(20, pill, 160, 34, 8, p.hover);
         box(20, pill + 9, 3, 16, 1.5f, accent());
         for (int i = 0; i < TABS.length; i++) {
             String name = TABS[i];
-            float y = 90 + i * 40 + (i > 5 ? 36 : 0);
-            text(name, 36, y + 17, 14, name.equals(tab) ? p.text : p.dim);
+            float y = tabY(i);
+            icon(ICONS[i], 34, y + 9, name.equals(tab) ? accent() : p.dim);
+            text(name, 60, y + 17, 14, name.equals(tab) ? p.text : p.dim);
             if (i < 6) text("" + Modules.ALL.stream().filter(m -> m.category.equals(name)).count(), 154, y + 17, 11, p.dim);
             hit(20, y, 160, 34, b -> { tab = name; open = null; binding = null; search = ""; scroll = 0; });
         }
