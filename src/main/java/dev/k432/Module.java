@@ -6,6 +6,7 @@ import net.minecraft.client.MinecraftClient;
 public abstract class Module {
     public static final class Slider {
         public final String name; public final int min, max; public int value;
+        public String[] labels;
         Slider(String n, int min, int max, int v) { name = n; this.min = min; this.max = max; value = v; }
         public void set(int v) { value = Math.max(min, Math.min(max, v)); }
     }

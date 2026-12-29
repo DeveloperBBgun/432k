@@ -45,15 +45,7 @@ public final class Modules {
     static final class Soon extends Module {
         Soon(String c, String n, String d) {
             super(n, c, d); real = false;
-            switch (n) {
-                case "Aim Assist" -> { slider("Speed", 1, 10, 4); slider("Range", 1, 8, 4); slider("FOV", 10, 180, 90); slider("Target mode", 0, 1, 0); }
-                case "Kill Aura" -> { slider("Range", 1, 6, 3); slider("CPS", 1, 20, 10); slider("Rotation", 0, 1, 0); slider("Target selection", 0, 1, 0); }
-                case "Auto Crystal" -> { slider("Placement delay", 0, 20, 2); slider("Break delay", 0, 20, 2); slider("Range", 1, 6, 4); }
-                case "Velocity" -> { slider("Horizontal", 0, 100, 80); slider("Vertical", 0, 100, 100); slider("Chance", 0, 100, 100); }
-                case "Fullbright" -> slider("Brightness", 1, 10, 10);
-                case "Sprint" -> { slider("Mode", 0, 1, 0); slider("Keep sprinting", 0, 1, 1); }
-                default -> { slider("Delay", 0, 20, 2); slider("Range", 1, 16, 4); }
-            }
+            Settings.apply(this);
         }
     }
 

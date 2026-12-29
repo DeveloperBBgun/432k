@@ -236,8 +236,13 @@ public class ClickGui extends Screen {
         text(m.real ? "Works in game" : "Menu only for now", x + 24, 66, 12, p.dim);
         float y = 108;
         for (var s : m.sliders) {
-            slider(s.name, s.value, s.min, s.max, x + 24, y, 272, s::set);
-            y += 52;
+            if (s.labels != null) {
+                button(s.name + ": " + s.labels[s.value], x + 24, y - 10, 272, false, () -> s.set((s.value + 1) % s.labels.length));
+                y += 44;
+            } else {
+                slider(s.name, s.value, s.min, s.max, x + 24, y, 272, s::set);
+                y += 52;
+            }
         }
         String key = binding == m ? "Press a key (Esc clears)" : m.key < 0 ? "Keybind: none"
                 : "Keybind: " + InputUtil.Type.KEYSYM.createFromCode(m.key).getLocalizedText().getString();
