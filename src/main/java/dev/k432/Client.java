@@ -13,7 +13,7 @@ import org.slf4j.LoggerFactory;
 
 public class Client implements ClientModInitializer {
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("432k.json");
-    static int accent = 0x8E939C, guiScale = 100, anim = 25, opacity = 88, theme = 3;
+    static int accent = 0x8E939C, guiScale = 100, anim = 25, opacity = 80, theme = 0;
     static boolean notify = true, restore = true;
     private final Set<Integer> held = new HashSet<>();
     private Set<Integer> keys = new HashSet<>();
@@ -36,7 +36,16 @@ public class Client implements ClientModInitializer {
         HudElementRegistry.addLast(Identifier.of("k432", "hud"), (ctx, counter) -> {
             var mc = Module.mc;
             var h = Modules.HUD;
-            if (!h.enabled || mc.player == null) return;
+            if (mc.player == null) return;
+            int line = 4;
+            for (Module m : Modules.ALL) {
+                if (!m.enabled || !(m instanceof Extras.Info info)) continue;
+                String s = info.line.get();
+                if (s.isEmpty()) continue;
+                ctx.drawTextWithShadow(mc.textRenderer, s, ctx.getScaledWindowWidth() - mc.textRenderer.getWidth(s) - 4, line, -1);
+                line += 11;
+            }
+            if (!h.enabled) return;
             int x = h.x.value, y = h.y.value, c = 0xFF000000 | accent;
             ctx.drawTextWithShadow(mc.textRenderer, "432k  " + mc.getCurrentFps() + " fps", x, y, c);
             ctx.drawTextWithShadow(mc.textRenderer, String.format("XYZ %.1f %.1f %.1f", mc.player.getX(), mc.player.getY(), mc.player.getZ()), x, y += 11, -1);

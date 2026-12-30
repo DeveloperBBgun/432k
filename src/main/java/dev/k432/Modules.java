@@ -6,15 +6,14 @@ import net.minecraft.screen.slot.SlotActionType;
 
 public final class Modules {
     public static final class Sprint extends Module {
-        final Slider mode = slider("Sprint mode", 0, 1, 0);
-        Sprint() { super("Auto Sprint", "Movement", "Sprints while you walk forward"); mode.labels = new String[] {"Forward only", "Any direction"}; }
+        Sprint() { super("Auto Sprint", "Movement", "Sprints while you walk forward"); }
         @Override void tick() {
             if (mc.options.forwardKey.isPressed() && !mc.player.isSneaking() && !mc.player.horizontalCollision
                     && mc.player.getHungerManager().getFoodLevel() > 6) mc.player.setSprinting(true);
         }
     }
     public static final class Totem extends Module {
-        final Slider health = slider("Swap at health", 1, 20, 14), delay = slider("Delay (ticks)", 0, 20, 2);
+        final Slider health = slider("Swap at health", 1, 20, 20), delay = slider("Delay (ticks)", 0, 20, 2);
         private int wait;
         Totem() { super("Auto Totem", "Combat", "Moves a totem to your offhand (own world only)"); }
         @Override void tick() {
@@ -33,14 +32,12 @@ public final class Modules {
     }
     public static final class PlayerEsp extends Module {
         public final Slider range = slider("Range", 8, 256, 128), red = slider("Red", 0, 255, 168),
-                green = slider("Green", 0, 255, 140), blue = slider("Blue", 0, 255, 255),
-                lineWidth = slider("Outline width", 1, 5, 2);
+                green = slider("Green", 0, 255, 140), blue = slider("Blue", 0, 255, 255);
         PlayerEsp() { super("Player ESP", "Visual", "Outlines other players through walls"); }
         public int color() { return red.value << 16 | green.value << 8 | blue.value; }
     }
     public static final class Hud extends Module {
-        final Slider x = slider("X", 0, 1000, 4), y = slider("Y", 0, 600, 4),
-                scale = slider("HUD scale %", 50, 200, 100);
+        final Slider x = slider("X", 0, 1000, 4), y = slider("Y", 0, 600, 4);
         Hud() { super("Coordinates", "Visual", "FPS, coordinates and active modules"); }
     }
 
@@ -58,7 +55,11 @@ public final class Modules {
     public static final List<Module> ALL = build();
 
     private static List<Module> build() {
-        Module[] real = {new Totem(), ESP, new Sprint(), HUD};
+        Module[] base = {new Totem(), ESP, new Sprint(), HUD, new AutoSpear(), new Basics.Fullbright(), new Basics.Sprint(),
+                new Basics.AutoWalk(), new Basics.Respawn(), new Basics.Parkour(),
+                new Extras.TriggerBot(), new Extras.AutoTool(), new Extras.AutoEat(), new Extras.AutoFish(), new Extras.AntiAfk(), new AutoMace()};
+        var real = new java.util.ArrayList<>(java.util.List.of(base));
+        java.util.Collections.addAll(real, Extras.info());
         var list = new java.util.ArrayList<Module>();
         for (String entry : DATA.split("\\|")) {
             String[] p = entry.split(":");
@@ -66,6 +67,9 @@ public final class Modules {
             for (Module r : real) if (r.name.equals(p[1])) made = r;
             list.add(made != null ? made : new Soon(p[0], p[1], p[2]));
         }
+        list.add(new Tactics.Tap("W Tap", false));
+        list.add(new Tactics.Tap("S Tap", true));
+        list.add(new Tactics.InstaLunge());
         return List.copyOf(list);
     }
 }
